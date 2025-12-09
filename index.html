@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Starry Text (Fixed)</title>
+    <link href="https://fonts.googleapis.com/css2?family=Great+Vibes&display=swap" rel="stylesheet">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; outline: none; }
+        body {
+            background: #000;
+            overflow: hidden;
+            font-family: sans-serif;
+            height: 100vh;
+            width: 100vw;
+            user-select: none;
+        }
+        #canvas1 {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            background: radial-gradient(circle at center, #110524 0%, #000000 90%);
+        }
+        .controls {
+            position: absolute; bottom: 40px; left: 50%;
+            transform: translateX(-50%);
+            display: flex; gap: 10px;
+            width: 90%; max-width: 400px;
+            z-index: 100;
+        }
+        input {
+            flex: 1; padding: 12px; border-radius: 30px;
+            border: 1px solid rgba(255,255,255,0.3);
+            background: rgba(0,0,0,0.5);
+            color: #fff; text-align: center; font-size: 16px;
+        }
+        button {
+            padding: 12px 24px; border-radius: 30px; border: none;
+            background: #d65db1; color: white; font-weight: bold; cursor: pointer;
+        }
+        button:hover { background: #e07cc3; }
+        .hint {
+            position: absolute; top: 20px; width: 100%; text-align: center;
+            color: rgba(255,255,255,0.3); pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="hint">滑动屏幕打散星光</div>
+    <canvas id="canvas1"></canvas>
+    <div class="controls">
+        <input type="text" id="textInput" value="Love" maxlength="10">
+        <button id="updateBtn">生成</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('canvas1');
+        const ctx = canvas.getContext('2d');
+        const textInput = document.getElementById('textInput');
+        const updateBtn = document.getElementById('updateBtn');
+
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+
+        let particlesArray = [];
+        let currentText = "Love";
+        
+        // 鼠标交互
+        const mouse = { x: null, y: null, radius: 100 };
+        
+        window.addEventListener('mousemove', e => { mouse.x = e.x; mouse.y = e.y; });
+        window.addEventListener('touchmove', e => {
+            if(e.target.tagName !== 'INPUT' && e.target.tagName !== 'BUTTON'){
+                e.preventDefault();
+                mouse.x = e.touches[0].clientX;
+                mouse.y = e.touches[0].clientY;
+            }
+        }, {passive: false});
+        window.addEventListener('touchend', () => { mouse.x = null; mouse.y = null; });
+
+        // 按钮交互
+        updateBtn.addEventListener('click', () => {
+            if (textInput.value.trim()) init(textInput.value);
+        });
+        textInput.addEventListener('keyup', (e) => {
+            if (e.key === 'Enter' && textInput.value.trim()) {
+                init(textInput.value);
+                textInput.blur();
+            }
+        });
+
+        // 粒子类
+        class Particle {
+            constructor(x, y){
+                this.x = Math.random() * canvas.width;
+                this.y = Math.random() * canvas.height;
+                this.baseX = x;
+                this.baseY = y;
+                this.size = Math.random() * 2 + 0.5;
+                this.density = (Math.random() * 30) + 1;
+                // 颜色
+                this.hue = Math.random() * 60 + 280; // 紫粉色系
+                this.angle = Math.random() * 360;
+            }
+
+            draw() {
+                // 闪烁
+                let alpha = 0.5 + Math.sin(this.angle) * 0.4;
+                ctx.fillStyle = `hsla(${this.hue}, 80%, 60%, ${alpha})`;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            update() {
+                this.angle += 0.05; // 闪烁速度
+                
+                // 鼠标交互
+                let dx = mouse.x - this.x;
+                let dy = mouse.y - this.y;
+                let distance = Math.sqrt(dx*dx + dy*dy);
+                
+                if (distance < mouse.radius) {
+                    let forceDirectionX = dx / distance;
+                    let forceDirectionY = dy / distance;
+                    let force = (mouse.radius - distance) / mouse.radius;
+                    let directionX = forceDirectionX * force * this.density;
+                    let directionY = forceDirectionY * force * this.density;
+                    this.x -= directionX * 3;
+                    this.y -= directionY * 3;
+                } else {
+                    // 回归原位
+                    if (this.x !== this.baseX) {
+                        let dx = this.x - this.baseX;
+                        this.x -= dx/15;
+                    }
+                    if (this.y !== this.baseY) {
+                        let dy = this.y - this.baseY;
+                        this.y -= dy/15;
+                    }
+                }
+            }
+        }
+
+        // --- 核心修复：使用离屏画布 ---
+        function init(text) {
+            particlesArray = [];
+            currentText = text;
+
+            // 1. 创建一个临时的、看不见的画布
+            // 这就像在后台偷偷画好，绝对不会受到前台特效的干扰
+            const offscreenCanvas = document.createElement('canvas');
+            const offCtx = offscreenCanvas.getContext('2d', { willReadFrequently: true });
+            
+            offscreenCanvas.width = canvas.width;
+            offscreenCanvas.height = canvas.height;
+
+            // 2. 字体设置
+            const hasChinese = /[\u4e00-\u9fa5]/.test(text);
+            // 字号自适应
+            let fontSize = Math.min(canvas.width, canvas.height) / 4;
+            if (text.length > 3) fontSize = fontSize * (3 / text.length);
+            fontSize = Math.max(Math.min(fontSize, 250), 40);
+
+            if (hasChinese) {
+                offCtx.font = `${fontSize}px "STXingkai", "华文行楷", "KaiTi", "楷体", sans-serif`;
+            } else {
+                offCtx.font = `${fontSize}px "Great Vibes", cursive, sans-serif`;
+            }
+
+            offCtx.fillStyle = 'white';
+            offCtx.textAlign = 'center';
+            offCtx.textBaseline = 'middle';
+            
+            // 3. 在这个干净的画布上画字
+            offCtx.fillText(text, offscreenCanvas.width/2, offscreenCanvas.height/2);
+
+            // 4. 提取像素数据
+            const textCoordinates = offCtx.getImageData(0, 0, offscreenCanvas.width, offscreenCanvas.height);
+            
+            // 5. 生成粒子
+            // 这里的 gap 决定粒子的密度，gap 越大粒子越少越流畅
+            let gap = 4;
+            if (canvas.width < 600) gap = 3; // 手机上稍微密一点
+
+            for (let y = 0, y2 = textCoordinates.height; y < y2; y += gap) {
+                for (let x = 0, x2 = textCoordinates.width; x < x2; x += gap) {
+                    // 检查 alpha 通道 (第4个值) 是否大于 128 (即是否有字)
+                    // (y * 4 * width) + (x * 4) + 3 是公式
+                    if (textCoordinates.data[(y * 4 * textCoordinates.width) + (x * 4) + 3] > 128) {
+                        particlesArray.push(new Particle(x, y));
+                    }
+                }
+            }
+            
+            // 这里的 offscreenCanvas 会自动被垃圾回收，不占内存
+        }
+
+        function animate() {
+            // 绘制拖尾背景
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.15)'; 
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            for (let i = 0; i < particlesArray.length; i++) {
+                particlesArray[i].draw();
+                particlesArray[i].update();
+            }
+            requestAnimationFrame(animate);
+        }
+
+        // 窗口大小改变处理
+        let resizeTimeout;
+        window.addEventListener('resize', () => {
+            clearTimeout(resizeTimeout);
+            resizeTimeout = setTimeout(() => {
+                canvas.width = window.innerWidth;
+                canvas.height = window.innerHeight;
+                init(currentText);
+            }, 200);
+        });
+
+        // 启动
+        // 稍微延时以等待字体（可选）
+        setTimeout(() => {
+           init("Love");
+           animate(); 
+        }, 100);
+
+        // 如果字体加载好了，再刷新一次以确保字体正确
+        document.fonts.ready.then(() => {
+            init(currentText);
+        });
+
+    </script>
+</body>
+</html>
